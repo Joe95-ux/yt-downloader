@@ -1,24 +1,81 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-export async function POST(request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
-    const { url, format, itag } = await request.json();
+    const { searchParams } = new URL(request.url);
+    const url = searchParams.get('url');
+    const format = searchParams.get('format');
     
     if (!url || !format) {
       return NextResponse.json({ error: 'URL and format are required' }, { status: 400 });
     }
 
-    // In a real implementation, you would use ytdl-core to stream the video
-    // For now, we'll return a mock response
-    const mockResponse = {
-      downloadUrl: `https://example.com/download/${Date.now()}.${format.toLowerCase()}`,
-      filename: `video_${Date.now()}.${format.toLowerCase()}`,
-      size: format === 'MP3' ? '8 MB' : '100 MB'
-    };
+    // Simple YouTube URL validation
+    const youtubeRegex = /^(https?:\/\/)?(www\.)?(youtube\.com\/watch\?v=|youtu\.be\/)[\w-]+/;
+    if (!youtubeRegex.test(url)) {
+      return NextResponse.json({ error: 'Invalid YouTube URL' }, { status: 400 });
+    }
 
-    return NextResponse.json(mockResponse);
+    // Extract video ID from URL
+    const videoId = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&\n?#]+)/)?.[1];
+    if (!videoId) {
+      return NextResponse.json({ error: 'Could not extract video ID from URL' }, { status: 400 });
+    }
+
+    // Try to get real video title from oEmbed API
+    let videoTitle = `YouTube_Video_${videoId.substring(0, 8)}`;
+    try {
+      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+      const response = await fetch(oembedUrl);
+      
+      if (response.ok) {
+        const oembedData = await response.json();
+        videoTitle = oembedData.title
+          .replace(/[^\w\s-]/g, '') // Remove special characters
+          .replace(/\s+/g, '_') // Replace spaces with underscores
+          .substring(0, 50); // Limit length
+      }
+    } catch (error) {
+      console.error('Failed to get real title, using fallback:', error);
+    }
+
+    const fileExtension = format.toLowerCase();
+    const filename = `${videoTitle}.${fileExtension}`;
+
+    // For demo purposes, create a simple text file as download
+    // In a real app, this would be the actual video/audio file
+    const mockContent = `This is a mock ${format} file for demonstration purposes.
+    
+Video ID: ${videoId}
+Video Title: ${videoTitle}
+Format: ${format}
+Filename: ${filename}
+
+In a production application, this would be the actual video or audio file downloaded from YouTube.
+
+This mock download demonstrates the UI and functionality of the YouTube downloader.`;
+
+    // Set response headers for file download
+    const headers = new Headers();
+    headers.set('Content-Type', format === 'MP3' ? 'audio/mpeg' : 'video/mp4');
+    headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+    headers.set('Cache-Control', 'no-cache');
+
+    // Return the mock content as a response
+    return new NextResponse(mockContent, {
+      status: 200,
+      headers
+    });
+
   } catch (error) {
     console.error('Error initiating download:', error);
-    return NextResponse.json({ error: 'Failed to initiate download' }, { status: 500 });
+    return NextResponse.json({ 
+      error: 'Failed to initiate download. Please try again.' 
+    }, { status: 500 });
   }
+}
+
+export async function POST(request: NextRequest) {
+  // POST method not needed for this simplified approach
+  return NextResponse.json({ error: 'Use GET method for downloads' }, { status: 405 });
 }

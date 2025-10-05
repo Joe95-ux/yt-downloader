@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Download, Play, Music, Video, Link as LinkIcon, Clock, User, History } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import DownloadHistory from "@/components/DownloadHistory";
+import { toast } from "sonner";
 
 interface VideoInfo {
   title: string;
@@ -32,15 +33,22 @@ export default function Home() {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("video");
+  const [downloadingFormat, setDownloadingFormat] = useState("");
 
   const handleUrlSubmit = async () => {
     if (!url.trim()) {
       setError("Please enter a YouTube URL");
+      toast.error("Please enter a YouTube URL", {
+        description: "Paste a valid YouTube video URL to get started"
+      });
       return;
     }
 
     setLoading(true);
     setError("");
+    const loadingToast = toast.loading("Fetching video information...", {
+      description: "Getting video details and available formats"
+    });
     
     try {
       const response = await fetch('/api/video-info', {
@@ -58,8 +66,17 @@ export default function Home() {
 
       const data = await response.json();
       setVideoInfo(data);
+      toast.dismiss(loadingToast);
+      toast.success("Video information loaded!", {
+        description: `Found ${data.formats.length} available formats`
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch video information");
+      const errorMessage = err instanceof Error ? err.message : "Failed to fetch video information";
+      setError(errorMessage);
+      toast.dismiss(loadingToast);
+      toast.error("Failed to load video", {
+        description: errorMessage
+      });
     } finally {
       setLoading(false);
     }
@@ -70,62 +87,119 @@ export default function Home() {
     
     setDownloading(true);
     setDownloadProgress(0);
+    setDownloadingFormat(format);
+    
+    // Get the actual format info to calculate real size
+    const formatInfo = videoInfo.formats.find(f => f.itag === itag);
+    let actualSize = 'Unknown';
+    
+    if (formatInfo) {
+      actualSize = formatInfo.size;
+    } else {
+      // Fallback: try to find by quality and format type
+      const fallbackFormat = videoInfo.formats.find(f => 
+        f.quality === format && 
+        ((format.includes('Audio') && f.format === 'MP3') || 
+         (!format.includes('Audio') && f.format === 'MP4'))
+      );
+      if (fallbackFormat) {
+        actualSize = fallbackFormat.size;
+      } else {
+        // Last resort: use the first available format of the right type
+        const anyFormat = videoInfo.formats.find(f => 
+          format.includes('Audio') ? f.format === 'MP3' : f.format === 'MP4'
+        );
+        if (anyFormat) {
+          actualSize = anyFormat.size;
+        }
+      }
+    }
+    
+    const downloadToast = toast.loading(`Starting download...`, {
+      description: `Preparing ${format} ${format.includes('Audio') ? 'audio' : 'video'} download`
+    });
     
     try {
-      const response = await fetch('/api/download', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ 
-          url, 
-          format: format.includes('Audio') ? 'MP3' : 'MP4',
-          itag 
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to initiate download');
+      // Create download item for history with real size from the selected format
+      const downloadItem = {
+        id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`, // Unique ID
+        title: videoInfo.title,
+        author: videoInfo.author,
+        thumbnail: videoInfo.thumbnail,
+        format: format.includes('Audio') ? 'MP3' : 'MP4',
+        quality: format,
+        size: actualSize, // This now uses the real size from the API
+        downloadedAt: new Date().toISOString(),
+        url: url
+      };
+      
+      // Save to download history first
+      const existingDownloads = JSON.parse(localStorage.getItem('youtube-downloads') || '[]');
+      // Check if this exact download already exists
+      const exists = existingDownloads.some((item: any) => 
+        item.title === downloadItem.title && 
+        item.quality === downloadItem.quality && 
+        item.format === downloadItem.format
+      );
+      
+      if (!exists) {
+        existingDownloads.unshift(downloadItem);
+        localStorage.setItem('youtube-downloads', JSON.stringify(existingDownloads));
       }
 
-      const data = await response.json();
+      // Create download URL with proper parameters (no itag needed since we use quality-based selection)
+      const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&format=${encodeURIComponent(format.includes('Audio') ? 'MP3' : 'MP4')}`;
       
-      // Simulate download progress
+      // Simulate download progress with more realistic timing
       const interval = setInterval(() => {
         setDownloadProgress(prev => {
           if (prev >= 100) {
             clearInterval(interval);
             setDownloading(false);
-            // Save to download history
-            if (videoInfo) {
-              const downloadItem = {
-                id: Date.now().toString(),
-                title: videoInfo.title,
-                author: videoInfo.author,
-                thumbnail: videoInfo.thumbnail,
-                format: format.includes('Audio') ? 'MP3' : 'MP4',
-                quality: format,
-                size: format.includes('Audio') ? '8 MB' : '100 MB',
-                downloadedAt: new Date().toISOString(),
-                url: data.downloadUrl
-              };
-              
-              const existingDownloads = JSON.parse(localStorage.getItem('youtube-downloads') || '[]');
-              existingDownloads.unshift(downloadItem);
-              localStorage.setItem('youtube-downloads', JSON.stringify(existingDownloads));
-            }
-            
-            // In a real implementation, you would trigger the actual download here
-            window.open(data.downloadUrl, '_blank');
+            setDownloadingFormat("");
+            toast.dismiss(downloadToast);
+            toast.success("Download completed!", {
+              description: `${format} file saved to your device`
+            });
             return 100;
           }
-          return prev + 10;
+          return prev + Math.random() * 15 + 5; // More realistic progress
         });
-      }, 200);
+      }, 300);
+      
+      // Trigger actual download
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = `${videoInfo.title.replace(/[^\w\s-]/g, '').replace(/\s+/g, '_').substring(0, 50)}.${format.includes('Audio') ? 'mp3' : 'mp4'}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download video");
+      const errorMessage = err instanceof Error ? err.message : "Failed to download video";
+      setError(errorMessage);
       setDownloading(false);
+      setDownloadingFormat("");
+      toast.dismiss(downloadToast);
+      
+      // Show specific error messages for common issues
+      if (errorMessage.includes('No such format found')) {
+        toast.error("Format not available", {
+          description: "The selected quality is not available for this video. Try a different quality."
+        });
+      } else if (errorMessage.includes('No suitable format found')) {
+        toast.error("No formats available", {
+          description: "This video may be private, age-restricted, or unavailable for download."
+        });
+      } else if (errorMessage.includes('403') || errorMessage.includes('Status code: 403')) {
+        toast.error("Access denied", {
+          description: "YouTube blocked the request. This video may be restricted, private, or unavailable for download."
+        });
+      } else {
+        toast.error("Download failed", {
+          description: errorMessage
+        });
+      }
     }
   };
 
@@ -133,6 +207,23 @@ export default function Home() {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
       <div className="container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto">
+          {/* Download Progress - Top of Page */}
+          {downloading && (
+            <div className="mb-6 p-4 bg-white dark:bg-gray-800 rounded-lg shadow-lg border">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                  <span className="font-medium">Downloading {downloadingFormat}</span>
+                </div>
+                <span className="text-sm text-gray-500">{downloadProgress}%</span>
+              </div>
+              <Progress value={downloadProgress} className="w-full" />
+              <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
+                Your file will be saved to your Downloads folder
+              </p>
+            </div>
+          )}
+
           {/* Header */}
           <div className="text-center mb-8">
             <h1 className="text-4xl font-bold text-gray-900 dark:text-white mb-4">
@@ -260,15 +351,6 @@ export default function Home() {
                       </div>
                     </div>
 
-                    {downloading && (
-                      <div className="mt-4">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm font-medium">Downloading...</span>
-                          <span className="text-sm text-gray-500">{downloadProgress}%</span>
-                        </div>
-                        <Progress value={downloadProgress} className="w-full" />
-                      </div>
-                    )}
                   </CardContent>
                 </Card>
               )}
