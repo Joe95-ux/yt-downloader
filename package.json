@@ -6,7 +6,8 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "cleanup": "npx ts-node cleanup.ts"
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.12",

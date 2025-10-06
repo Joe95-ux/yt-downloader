@@ -40,5 +40,13 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# ytdl-core temporary files
+# YouTube downloader temporary files
+*player-script.js
+*watch.html
 *-player-script.js
+*-watch.html
+*player-script*.js
+*watch*.html
+
+# Cleanup script (temporary)
+cleanup.ts
