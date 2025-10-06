@@ -20,19 +20,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Could not extract video ID from URL' }, { status: 400 });
     }
 
-    // Try to get real video info from YouTube's oEmbed API
+    // Try to get real video info by scraping YouTube page
     let videoInfo;
     try {
-      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
-      const response = await fetch(oembedUrl);
+      // Fetch the YouTube page to extract real data
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+      });
       
       if (response.ok) {
-        const oembedData = await response.json();
+        const html = await response.text();
+        
+        // Extract title from HTML
+        const titleMatch = html.match(/<title>([^<]+)<\/title>/);
+        const title = titleMatch ? titleMatch[1].replace(' - YouTube', '').trim() : `YouTube Video ${videoId.substring(0, 8)}`;
+        
+        // Extract channel name from HTML
+        const channelMatch = html.match(/"ownerText":\{"runs":\[\{"text":"([^"]+)"\}\]\}/);
+        const author = channelMatch ? channelMatch[1] : "YouTube Channel";
+        
         videoInfo = {
-          title: oembedData.title,
-          author: oembedData.author_name,
-          duration: "5:30", // oEmbed doesn't provide duration
-          thumbnail: oembedData.thumbnail_url,
+          title: title,
+          author: author,
+          duration: "5:30", // We can't easily extract duration from HTML
+          thumbnail: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
           formats: [
             { quality: "1080p", format: "MP4", size: "150 MB", itag: 137 },
             { quality: "720p", format: "MP4", size: "100 MB", itag: 136 },
@@ -42,10 +55,10 @@ export async function POST(request: NextRequest) {
           ]
         };
       } else {
-        throw new Error('oEmbed API failed');
+        throw new Error('Failed to fetch YouTube page');
       }
     } catch (error) {
-      console.error('oEmbed failed, using fallback:', error);
+      console.error('YouTube page scraping failed, using fallback:', error);
       
       // Fallback to basic info with real thumbnail
       videoInfo = {

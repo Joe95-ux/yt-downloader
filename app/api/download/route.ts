@@ -22,18 +22,26 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Could not extract video ID from URL' }, { status: 400 });
     }
 
-    // Try to get real video title from oEmbed API
+    // Try to get real video title by scraping YouTube page
     let videoTitle = `YouTube_Video_${videoId.substring(0, 8)}`;
     try {
-      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
-      const response = await fetch(oembedUrl);
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+      });
       
       if (response.ok) {
-        const oembedData = await response.json();
-        videoTitle = oembedData.title
-          .replace(/[^\w\s-]/g, '') // Remove special characters
-          .replace(/\s+/g, '_') // Replace spaces with underscores
-          .substring(0, 50); // Limit length
+        const html = await response.text();
+        const titleMatch = html.match(/<title>([^<]+)<\/title>/);
+        if (titleMatch) {
+          videoTitle = titleMatch[1]
+            .replace(' - YouTube', '')
+            .trim()
+            .replace(/[^\w\s-]/g, '') // Remove special characters
+            .replace(/\s+/g, '_') // Replace spaces with underscores
+            .substring(0, 50); // Limit length
+        }
       }
     } catch (error) {
       console.error('Failed to get real title, using fallback:', error);
