@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import { Download, Play, Music, Video, Link as LinkIcon, Clock, User, History } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import DownloadHistory from "@/components/DownloadHistory";
@@ -33,7 +32,6 @@ export default function Home() {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("video");
-  const [downloadingFormat, setDownloadingFormat] = useState("");
 
   const handleUrlSubmit = async () => {
     if (!url.trim()) {
@@ -66,6 +64,11 @@ export default function Home() {
 
       const data = await response.json();
       setVideoInfo(data);
+      
+      // Reset download state when new video is loaded
+      setDownloading(false);
+      setDownloadProgress(0);
+      
       toast.dismiss(loadingToast);
       toast.success("Video information loaded!", {
         description: `Found ${data.formats.length} available formats`
@@ -87,7 +90,6 @@ export default function Home() {
     
     setDownloading(true);
     setDownloadProgress(0);
-    setDownloadingFormat(format);
     
     // Get the actual format info to calculate real size
     const formatInfo = videoInfo.formats.find(f => f.itag === itag);
@@ -115,8 +117,18 @@ export default function Home() {
       }
     }
     
-    const downloadToast = toast.loading(`Starting download...`, {
-      description: `Preparing ${format} ${format.includes('Audio') ? 'audio' : 'video'} download`
+    // Create YouTube-style download toast
+    const downloadToast = toast.loading(`Downloading ${format}`, {
+      description: `Preparing download...`,
+      duration: Infinity, // Keep toast open during download
+      action: {
+        label: "Cancel",
+        onClick: () => {
+          setDownloading(false);
+          setDownloadProgress(0);
+          toast.dismiss(downloadToast);
+        }
+      }
     });
     
     try {
@@ -136,7 +148,7 @@ export default function Home() {
       // Save to download history first
       const existingDownloads = JSON.parse(localStorage.getItem('youtube-downloads') || '[]');
       // Check if this exact download already exists
-      const exists = existingDownloads.some((item: any) => 
+      const exists = existingDownloads.some((item: typeof downloadItem) => 
         item.title === downloadItem.title && 
         item.quality === downloadItem.quality && 
         item.format === downloadItem.format
@@ -147,22 +159,61 @@ export default function Home() {
         localStorage.setItem('youtube-downloads', JSON.stringify(existingDownloads));
       }
 
-      // Create download URL with proper parameters (no itag needed since we use quality-based selection)
-      const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&format=${encodeURIComponent(format.includes('Audio') ? 'MP3' : 'MP4')}`;
+      // Create download URL with proper parameters including quality
+      const downloadUrl = `/api/download?url=${encodeURIComponent(url)}&format=${encodeURIComponent(format.includes('Audio') ? 'MP3' : 'MP4')}&quality=${encodeURIComponent(format)}`;
       
-      // Simulate download progress with more realistic timing
+      // Simulate download progress with toast updates
       const interval = setInterval(() => {
         setDownloadProgress(prev => {
           if (prev >= 100) {
             clearInterval(interval);
             setDownloading(false);
-            setDownloadingFormat("");
+            
+            // Update toast to show completion
             toast.dismiss(downloadToast);
             toast.success("Download completed!", {
-              description: `${format} file saved to your device`
+              description: `${format} file saved to your device`,
+              duration: 4000
             });
+            
+            // Clear success message and reset state after 3 seconds
+            setTimeout(() => {
+              setDownloading(false);
+              setDownloadProgress(0);
+            }, 3000);
             return 100;
           }
+          
+          // Update toast with progress
+          const progress = Math.round(prev);
+          let statusMessage = "Preparing download...";
+          
+          if (prev < 20) {
+            statusMessage = "Connecting to server...";
+          } else if (prev < 50) {
+            statusMessage = "Downloading video data...";
+          } else if (prev < 80) {
+            statusMessage = "Processing video...";
+          } else {
+            statusMessage = "Finalizing download...";
+          }
+          
+          // Update the toast with progress
+          toast.loading(`Downloading ${format}`, {
+            id: downloadToast,
+            description: `${statusMessage} (${progress}%)`,
+            duration: Infinity,
+            action: {
+              label: "Cancel",
+              onClick: () => {
+                clearInterval(interval);
+                setDownloading(false);
+                setDownloadProgress(0);
+                toast.dismiss(downloadToast);
+              }
+            }
+          });
+          
           return prev + Math.random() * 15 + 5; // More realistic progress
         });
       }, 300);
@@ -179,7 +230,7 @@ export default function Home() {
       const errorMessage = err instanceof Error ? err.message : "Failed to download video";
       setError(errorMessage);
       setDownloading(false);
-      setDownloadingFormat("");
+      setDownloadProgress(0);
       toast.dismiss(downloadToast);
       
       // Show specific error messages for common issues
@@ -207,22 +258,7 @@ export default function Home() {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
       <div className="container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto">
-          {/* Download Progress - Top of Page */}
-          {downloading && (
-            <div className="mb-6 p-4 bg-white dark:bg-gray-800 rounded-lg shadow-lg border">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
-                  <span className="font-medium">Downloading {downloadingFormat}</span>
-                </div>
-                <span className="text-sm text-gray-500">{downloadProgress}%</span>
-              </div>
-              <Progress value={downloadProgress} className="w-full" />
-              <p className="text-sm text-gray-600 dark:text-gray-400 mt-2">
-                Your file will be saved to your Downloads folder
-              </p>
-            </div>
-          )}
+          
 
           {/* Header */}
           <div className="text-center mb-8">
